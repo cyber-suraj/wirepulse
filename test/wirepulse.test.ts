@@ -92,6 +92,58 @@ api <-> db "SQL" flow=dash curve=ortho
     assert.equal(spec.edges[0].flow, "pulse");
   });
 
+  it("keeps JSON edges with implicit endpoints and merges duplicates like DSL", () => {
+    const result = parseDiagram(JSON.stringify({
+      nodes: [
+        { id: "api", label: "Old", color: "violet", sub: "obsolete" },
+        { id: "api", label: "New", icon: "server" },
+        { label: "no id" },
+      ],
+      edges: [
+        { from: "api", to: "db" },
+        { from: "cache", to: "api" },
+        { from: "db", to: "db", id: "self" },
+      ],
+    }));
+    const dsl = parseDiagram('node api "Old" color=violet sub=obsolete\nnode api "New" icon=server\napi -> db\ncache -> api\ndb -> db');
+    assert.deepEqual(result.spec.nodes, dsl.spec.nodes);
+    assert.deepEqual(result.spec.edges.map(({from, to}) => [from, to]), [
+      ["api", "db"], ["cache", "api"], ["db", "db"],
+    ]);
+    assert.equal(result.spec.edges[2].id, "self");
+    assert.equal(result.errors.length, 1);
+    assert.match(result.errors[0].message, /nodes\[2\].*id/);
+  });
+
+  it("reports invalid JSON collection types without losing other valid collections", () => {
+    const { spec, errors } = parseDiagram(JSON.stringify({
+      groups: null, nodes: { id: "invalid" }, edges: [{ from: "a", to: "b" }],
+    }));
+    assert.equal(errors.length, 2);
+    assert.ok(errors.some(e => /groups.*array/i.test(e.message)));
+    assert.ok(errors.some(e => /nodes.*array/i.test(e.message)));
+    assert.deepEqual(spec.nodes.map(n => n.id), ["a", "b"]);
+    assert.equal(spec.edges.length, 1);
+    const invalidEdges = parseDiagram('{"edges":"wrong"}');
+    assert.equal(invalidEdges.errors.length, 1);
+    assert.match(invalidEdges.errors[0].message, /edges.*array/i);
+  });
+
+  it("reports indexed malformed JSON entries while preserving valid siblings", () => {
+    const { spec, errors } = parseDiagram(JSON.stringify({
+      groups: [{ id: "g" }, null, { id: 1 }],
+      nodes: [null, { id: "a", group: "g" }, { id: "" }, 3],
+      edges: [{ from: "a" }, { from: 4, to: "b" }, { from: "a", to: "b" }, null],
+    }));
+    assert.deepEqual(spec.groups.map(g => g.id), ["g"]);
+    assert.deepEqual(spec.nodes.map(n => n.id), ["a", "b"]);
+    assert.equal(spec.edges.length, 1);
+    assert.equal(errors.length, 8);
+    for (const entry of ["groups[1]", "groups[2]", "nodes[0]", "nodes[2]", "nodes[3]", "edges[0]", "edges[1]", "edges[3]"]) {
+      assert.ok(errors.some(e => e.message.includes(entry)), entry);
+    }
+  });
+
   it("updates node grid coordinates in source text without clobbering other attributes", () => {
     const src = `node api "API Gateway" icon=shield color=violet\nnode db "DB" col=1 row=0`;
     const updated1 = updateNodeGridInSource(src, "api", 2, 1);

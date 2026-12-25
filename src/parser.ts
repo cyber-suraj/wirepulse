@@ -150,21 +150,26 @@ function parseJsonDiagram(raw: string): ParseResult {
     }
 
     if (Array.isArray(obj.groups)) {
-      for (const g of obj.groups as Record<string, unknown>[]) {
-        if (typeof g?.id === "string") {
+      for (const [index, g] of (obj.groups as Record<string, unknown>[]).entries()) {
+        if (typeof g?.id === "string" && g.id.length > 0) {
           spec.groups.push({
             id: g.id,
             label: typeof g.label === "string" ? g.label : g.id,
             color: parseAccent(typeof g.color === "string" ? g.color : undefined, "slate"),
           });
+        } else {
+          errors.push({ line: 1, message: `groups[${index}] requires a non-empty string id.` });
         }
       }
+    } else if (obj.groups !== undefined) {
+      errors.push({ line: 1, message: "groups must be an array." });
     }
 
+    const nodeMap = new Map<string, DiagramNode>();
     if (Array.isArray(obj.nodes)) {
-      for (const n of obj.nodes as Record<string, unknown>[]) {
-        if (typeof n?.id === "string") {
-          spec.nodes.push({
+      for (const [index, n] of (obj.nodes as Record<string, unknown>[]).entries()) {
+        if (typeof n?.id === "string" && n.id.length > 0) {
+          const node: DiagramNode = {
             id: n.id,
             label: typeof n.label === "string" ? n.label : n.id,
             sublabel: typeof n.sublabel === "string" ? n.sublabel : typeof n.sub === "string" ? n.sub : undefined,
@@ -177,15 +182,27 @@ function parseJsonDiagram(raw: string): ParseResult {
             row: typeof n.row === "number" ? n.row : undefined,
             x: typeof n.x === "number" ? n.x : undefined,
             y: typeof n.y === "number" ? n.y : undefined,
-          });
+          };
+          const existing = nodeMap.get(node.id);
+          if (existing) {
+            Object.assign(existing, node);
+          } else {
+            spec.nodes.push(node);
+            nodeMap.set(node.id, node);
+          }
+        } else {
+          errors.push({ line: 1, message: `nodes[${index}] requires a non-empty string id.` });
         }
       }
+    } else if (obj.nodes !== undefined) {
+      errors.push({ line: 1, message: "nodes must be an array." });
     }
 
     if (Array.isArray(obj.edges)) {
       let idx = 0;
-      for (const e of obj.edges as Record<string, unknown>[]) {
-        if (typeof e?.from === "string" && typeof e?.to === "string") {
+      for (const [index, e] of (obj.edges as Record<string, unknown>[]).entries()) {
+        if (typeof e?.from === "string" && e.from.length > 0 &&
+            typeof e?.to === "string" && e.to.length > 0) {
           spec.edges.push({
             id: typeof e.id === "string" ? e.id : `edge-${idx++}`,
             from: e.from,
@@ -198,8 +215,20 @@ function parseJsonDiagram(raw: string): ParseResult {
             packets: typeof e.packets === "number" ? Math.max(1, Math.min(4, Math.round(e.packets))) : undefined,
             curve: parseCurve(typeof e.curve === "string" ? e.curve : undefined),
           });
+          // Match the DSL parser's defaults and ordering for undeclared endpoints.
+          for (const id of [e.from, e.to]) {
+            if (!nodeMap.has(id)) {
+              const implicit: DiagramNode = { id, label: id, icon: "box", color: "slate" };
+              spec.nodes.push(implicit);
+              nodeMap.set(id, implicit);
+            }
+          }
+        } else {
+          errors.push({ line: 1, message: `edges[${index}] requires non-empty string from and to values.` });
         }
       }
+    } else if (obj.edges !== undefined) {
+      errors.push({ line: 1, message: "edges must be an array." });
     }
   } catch (err) {
     errors.push({
